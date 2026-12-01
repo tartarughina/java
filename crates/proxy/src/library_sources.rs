@@ -542,12 +542,15 @@ fn is_verified_copy(target: &Path, archive: ArchiveIdentity, size: u64, crc: u32
     intact
 }
 
-/// Reject entry paths that could escape the cache directory.
+/// Reject entry paths that could escape the cache directory or replace the
+/// archive's [`PREFIX_FILE`].
 fn safe_relative_path(entry: &str) -> Option<PathBuf> {
     let path = Path::new(entry);
-    path.components()
-        .all(|component| matches!(component, Component::Normal(_)))
-        .then(|| path.to_path_buf())
+    (path != Path::new(PREFIX_FILE)
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_))))
+    .then(|| path.to_path_buf())
 }
 
 /// Read an entry, enforcing [`MAX_ENTRY_BYTES`] on the *inflated* data: the
@@ -924,5 +927,7 @@ mod tests {
         assert!(safe_relative_path("../../etc/passwd").is_none());
         assert!(safe_relative_path("/abs/path.java").is_none());
         assert!(safe_relative_path("a/b/C.java").is_some());
+        assert!(safe_relative_path(PREFIX_FILE).is_none());
+        assert!(safe_relative_path(&format!("a/{PREFIX_FILE}")).is_some());
     }
 }

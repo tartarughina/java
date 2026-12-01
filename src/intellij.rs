@@ -78,6 +78,9 @@ impl Downloadable for Intellij {
         language_server_id: &LanguageServerId,
         _worktree: &Worktree,
     ) -> zed::Result<PathBuf> {
+        if !is_valid_version(version) {
+            return Err(format!("Unexpected IntelliJ server version \"{version}\""));
+        }
         let version_dir = PathBuf::from(INSTALL_PATH).join(version);
         let server_dir = version_dir.join(SERVER_DIR);
         let os = current_platform().0;
@@ -241,6 +244,15 @@ fn prune_old_versions(install_path: &Path, current: &str, os: Os) {
     }
 }
 
+/// The version comes from Open VSX and becomes a directory name and part of
+/// the download URL, so it must be plain dotted segments (`271.3588.0`).
+fn is_valid_version(version: &str) -> bool {
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    version
+        .split('.')
+        .all(|segment| !segment.is_empty() && segment.bytes().all(is_plain))
+}
+
 fn version_key(version: &str) -> Vec<u64> {
     version
         .split('.')
@@ -309,6 +321,23 @@ mod tests {
             assert_eq!(platform_artifacts(platform).unwrap().1, suffix);
         }
         assert!(platform_artifacts((Os::Linux, Architecture::X86)).is_err());
+    }
+
+    #[test]
+    fn versions_cannot_leave_the_install_directory() {
+        assert!(is_valid_version("271.3588.0"));
+        assert!(is_valid_version("272.1-EAP"));
+        for version in [
+            "",
+            "..",
+            "../271.1",
+            "271/../..",
+            "271..1",
+            r"271\1",
+            ".hidden",
+        ] {
+            assert!(!is_valid_version(version), "{version}");
+        }
     }
 
     #[test]

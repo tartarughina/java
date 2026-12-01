@@ -163,10 +163,22 @@ fn replace_update_check_record(update_check_path: &Path, contents: &[u8]) -> zed
 pub fn expand_home_path(worktree: &Worktree, path: String) -> zed::Result<String> {
     match zed::current_platform() {
         (Os::Windows, _) => Ok(path),
-        (_, _) => shell_env_var(&worktree.shell_env(), "HOME")
-            .map(|home| path.replace("~", home))
-            .ok_or_else(|| EXPAND_ERROR.to_string()),
+        (_, _) => {
+            let Some(rest) = home_relative(&path) else {
+                return Ok(path);
+            };
+            shell_env_var(&worktree.shell_env(), "HOME")
+                .map(|home| format!("{home}{rest}"))
+                .ok_or_else(|| EXPAND_ERROR.to_string())
+        }
     }
+}
+
+/// The part after a leading `~` (`~` or `~/…`); a `~` anywhere else belongs
+/// to the path.
+fn home_relative(path: &str) -> Option<&str> {
+    path.strip_prefix('~')
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// The value of `key` in a worktree's shell environment.
@@ -969,6 +981,14 @@ mod tests {
         assert!(!old_dir.exists());
         assert!(development_binary.is_file());
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_a_leading_tilde_is_the_home_directory() {
+        assert_eq!(home_relative("~"), Some(""));
+        assert_eq!(home_relative("~/keys/idea.key"), Some("/keys/idea.key"));
+        assert_eq!(home_relative("/opt/jdk~1/bin"), None);
+        assert_eq!(home_relative("~other/file"), None);
     }
 
     #[test]
