@@ -20,7 +20,10 @@ use crate::{
     jdtls::{default_cache_base_dir, per_worktree_dir},
     language_server::LanguageServer,
     native_binary::NativeBinary,
-    util::{ArgsStringOrList, get_curr_dir, path_to_string, refuse_cache_worktree, shell_env_var},
+    util::{
+        ArgsStringOrList, expand_home_path, get_curr_dir, path_to_string, refuse_cache_worktree,
+        shell_env_var,
+    },
 };
 
 /// Returned when the user listed `intellij` in `language_servers` (it is
@@ -33,7 +36,7 @@ To use it, set `lsp.intellij.settings.accept_eula` to `true`. To stop using it, 
 `\"!intellij\"` to `languages.Java.language_servers` (for example \
 `[\"!intellij\", \"...\"]`).";
 
-const DATA_SHARING_VALUES: &[&str] = &["none", "anonymous", "full"];
+const DATA_SHARING_VALUES: &[&str] = &["none", "anonymous", "test", "full"];
 const REGION_VALUES: &[&str] = &[
     "africa",
     "americas",
@@ -128,6 +131,10 @@ impl LanguageServer for IntellijServer {
             path_to_string(&system_path)?,
         ];
         args.extend(privacy_args(&configuration)?);
+        for certificate in ca_certificates(&configuration)? {
+            let path = expand_home_path(worktree, certificate)?;
+            args.extend(["--ca-certificate".to_string(), path]);
+        }
 
         let inherited_java_options =
             shell_env_var(&worktree.shell_env(), "IJ_JAVA_OPTIONS").map(str::to_string);
@@ -305,6 +312,20 @@ fn privacy_args(configuration: &Option<Value>) -> zed::Result<Vec<String>> {
         args.extend(["--region".to_string(), region.to_string()]);
     }
     Ok(args)
+}
+
+/// `ca_certificates`: CA files the server trusts in addition to the system's,
+/// e.g. the private CA of a company license server.
+fn ca_certificates(configuration: &Option<Value>) -> zed::Result<Vec<String>> {
+    let Some(value) = configuration
+        .as_ref()
+        .and_then(|configuration| configuration.get("ca_certificates"))
+    else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(value.clone()).map_err(|err| {
+        format!("`lsp.intellij.settings.ca_certificates` must be a list of file paths: {err}")
+    })
 }
 
 /// Environment the official VS Code extension sets for the server.
@@ -513,6 +534,20 @@ mod tests {
         );
         assert!(privacy_args(&Some(json!({ "region": "mars" }))).is_err());
         assert!(privacy_args(&Some(json!({ "data_sharing": "some" }))).is_err());
+        assert!(privacy_args(&Some(json!({ "data_sharing": "test" }))).is_ok());
+    }
+
+    #[test]
+    fn ca_certificates_are_a_list_of_paths() {
+        assert!(ca_certificates(&None).unwrap().is_empty());
+        assert_eq!(
+            ca_certificates(&Some(
+                json!({ "ca_certificates": ["/ca/a.pem", "~/b.pem"] })
+            ))
+            .unwrap(),
+            ["/ca/a.pem", "~/b.pem"]
+        );
+        assert!(ca_certificates(&Some(json!({ "ca_certificates": "/ca/a.pem" }))).is_err());
     }
 
     #[test]
