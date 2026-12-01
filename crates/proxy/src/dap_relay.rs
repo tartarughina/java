@@ -19,6 +19,10 @@ use std::{
     io::{self, Write},
     net::{Shutdown, TcpListener, TcpStream},
     path::Path,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -28,7 +32,8 @@ use serde_json::Value;
 
 use crate::{json_walk, library_sources, lsp_warn, tcp};
 
-/// How long the relay waits for the editor to connect.
+/// How long the relay waits for the editor to connect, first and again after
+/// the last session ended (Zed restarts a session by reconnecting).
 const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Start a relay to the debug adapter on `adapter_port`; returns the port the
@@ -47,7 +52,7 @@ pub fn start(
     thread::Builder::new()
         .name("intellij-dap-relay".into())
         .spawn(move || {
-            if let Err(error) = serve(listener, adapter_port, reopen) {
+            if let Err(error) = serve(listener, adapter_port, reopen, ACCEPT_TIMEOUT) {
                 lsp_warn!("IntelliJ debug relay ended: {error}");
             }
         })?;
@@ -58,18 +63,17 @@ fn serve(
     listener: TcpListener,
     adapter_port: u16,
     mut reopen: impl FnMut() -> io::Result<u16>,
+    idle_timeout: Duration,
 ) -> io::Result<()> {
-    // Wait (bounded) for the first connection; after that, block for restarts.
-    let deadline = Instant::now() + ACCEPT_TIMEOUT;
-    let Some(first) = tcp::accept_while(&listener, || Instant::now() < deadline)? else {
+    let sessions = Arc::new(Sessions::new());
+    let keep_listening = || sessions.keep_listening(idle_timeout);
+    let Some(first) = tcp::accept_while(&listener, keep_listening)? else {
         return Ok(());
     };
-    listener.set_nonblocking(false)?;
-    spawn_session(first, adapter_port)?;
-    for editor in listener.incoming() {
-        let editor = editor?;
+    spawn_session(first, adapter_port, &sessions)?;
+    while let Some(editor) = tcp::accept_while(&listener, keep_listening)? {
         match reopen() {
-            Ok(port) => spawn_session(editor, port)?,
+            Ok(port) => spawn_session(editor, port, &sessions)?,
             Err(error) => {
                 lsp_warn!("IntelliJ debug relay cannot restart the session: {error}");
                 let _ = editor.shutdown(Shutdown::Both);
@@ -79,15 +83,54 @@ fn serve(
     Ok(())
 }
 
-fn spawn_session(editor: TcpStream, adapter_port: u16) -> io::Result<()> {
-    thread::Builder::new()
+/// Running relay sessions. The relay keeps listening for restarts while one
+/// runs, and for [`ACCEPT_TIMEOUT`] after the last one ended.
+struct Sessions {
+    active: AtomicUsize,
+    idle_since: Mutex<Instant>,
+}
+
+impl Sessions {
+    fn new() -> Self {
+        Self {
+            active: AtomicUsize::new(0),
+            idle_since: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn keep_listening(&self, idle_timeout: Duration) -> bool {
+        self.active.load(Ordering::Acquire) > 0
+            || self.idle_since.lock().unwrap().elapsed() < idle_timeout
+    }
+
+    fn begin(&self) {
+        self.active.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn end(&self) {
+        *self.idle_since.lock().unwrap() = Instant::now();
+        self.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn spawn_session(editor: TcpStream, adapter_port: u16, sessions: &Arc<Sessions>) -> io::Result<()> {
+    let sessions = Arc::clone(sessions);
+    sessions.begin();
+    let spawned = thread::Builder::new()
         .name("intellij-dap-session".into())
-        .spawn(move || {
-            if let Err(error) = relay_session(editor, adapter_port) {
-                lsp_warn!("IntelliJ debug session relay ended: {error}");
+        .spawn({
+            let sessions = Arc::clone(&sessions);
+            move || {
+                if let Err(error) = relay_session(editor, adapter_port) {
+                    lsp_warn!("IntelliJ debug session relay ended: {error}");
+                }
+                sessions.end();
             }
-        })?;
-    Ok(())
+        });
+    if spawned.is_err() {
+        sessions.end();
+    }
+    spawned.map(|_| ())
 }
 
 fn relay_session(editor: TcpStream, adapter_port: u16) -> io::Result<()> {
@@ -319,6 +362,38 @@ mod tests {
             );
             drop(editor);
         }
+    }
+
+    #[test]
+    fn stops_listening_once_idle() {
+        let adapter = TcpListener::bind("127.0.0.1:0").unwrap();
+        let adapter_port = adapter.local_addr().unwrap().port();
+        let fake_adapter = thread::spawn(move || {
+            let (stream, _) = adapter.accept().unwrap();
+            let _ = stream.shutdown(Shutdown::Both);
+        });
+        let listener = tcp::bind_loopback().unwrap();
+        let relay_port = listener.local_addr().unwrap().port();
+        let relay = thread::spawn(move || {
+            serve(
+                listener,
+                adapter_port,
+                || Err(io::Error::other("no restart")),
+                Duration::from_millis(200),
+            )
+        });
+
+        let editor = TcpStream::connect(("127.0.0.1", relay_port)).unwrap();
+        fake_adapter.join().unwrap();
+        drop(editor);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !relay.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(relay.is_finished(), "relay kept listening after going idle");
+        relay.join().unwrap().unwrap();
+        assert!(TcpStream::connect(("127.0.0.1", relay_port)).is_err());
     }
 
     #[test]
