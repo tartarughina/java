@@ -1,0 +1,104 @@
+[
+  {
+    "label": "Debug $ZED_STEM",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "$ZED_STEM",
+    "build": {
+      "command": "javac -d . $ZED_FILE",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  },
+  {
+    "label": "Attach to JVM (port 5005)",
+    "adapter": "Java",
+    "request": "attach",
+    "hostName": "localhost",
+    "port": 5005
+  },
+  {
+    "label": "Args as list - path with spaces",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "ArgsTest",
+    "args": ["C:\\path with spaces\\some file.txt", "arg2"],
+    "build": {
+      "command": "javac ArgsTest.java",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  },
+  {
+    "label": "Args as single string",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "ArgsTest",
+    "args": "hello world",
+    "build": {
+      "command": "javac ArgsTest.java",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  },
+  {
+    "label": "Args as list - no spaces",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "ArgsTest",
+    "args": ["arg1", "arg2", "arg3"],
+    "build": {
+      "command": "javac ArgsTest.java",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  },
+  {
+    "label": "Args as list - mixed spaces and no spaces",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "ArgsTest",
+    "args": ["simple", "path with spaces", "--flag"],
+    "build": {
+      "command": "javac ArgsTest.java",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  },
+  {
+    "label": "Args as list - empty",
+    "adapter": "Java",
+    "request": "launch",
+    "mainClass": "ArgsTest",
+    "args": [],
+    "build": {
+      "command": "javac ArgsTest.java",
+      "shell": {
+        "with_arguments": {
+          "program": "/bin/sh",
+          "args": ["-c"]
+        }
+      }
+    }
+  }
+]

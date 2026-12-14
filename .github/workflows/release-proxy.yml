@@ -17,27 +17,33 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-            proxy_asset: java-lsp-proxy-darwin-aarch64.tar.gz
+            proxy_asset: jdtls-proxy-darwin-aarch64.tar.gz
+            intellij_asset: intellij-proxy-darwin-aarch64.tar.gz
             bridge_asset: gradle-lsp-bridge-darwin-aarch64.tar.gz
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-            proxy_asset: java-lsp-proxy-darwin-x86_64.tar.gz
+            proxy_asset: jdtls-proxy-darwin-x86_64.tar.gz
+            intellij_asset: intellij-proxy-darwin-x86_64.tar.gz
             bridge_asset: gradle-lsp-bridge-darwin-x86_64.tar.gz
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-22.04
-            proxy_asset: java-lsp-proxy-linux-x86_64.tar.gz
+            proxy_asset: jdtls-proxy-linux-x86_64.tar.gz
+            intellij_asset: intellij-proxy-linux-x86_64.tar.gz
             bridge_asset: gradle-lsp-bridge-linux-x86_64.tar.gz
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-22.04-arm
-            proxy_asset: java-lsp-proxy-linux-aarch64.tar.gz
+            proxy_asset: jdtls-proxy-linux-aarch64.tar.gz
+            intellij_asset: intellij-proxy-linux-aarch64.tar.gz
             bridge_asset: gradle-lsp-bridge-linux-aarch64.tar.gz
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
-            proxy_asset: java-lsp-proxy-windows-x86_64.zip
+            proxy_asset: jdtls-proxy-windows-x86_64.zip
+            intellij_asset: intellij-proxy-windows-x86_64.zip
             bridge_asset: gradle-lsp-bridge-windows-x86_64.zip
           - target: aarch64-pc-windows-msvc
             runner: windows-11-arm
-            proxy_asset: java-lsp-proxy-windows-aarch64.zip
+            proxy_asset: jdtls-proxy-windows-aarch64.zip
+            intellij_asset: intellij-proxy-windows-aarch64.zip
             bridge_asset: gradle-lsp-bridge-windows-aarch64.zip
 
     steps:
@@ -49,12 +55,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # Build both native binaries from the workspace root. Selecting the two
+      # Build the native binaries from the workspace root. Selecting their
       # packages explicitly keeps the WASM extension crate (`zed_java`, a
       # cdylib) out of the native target build. The Gradle bridge implements
       # vscode-gradle 3.18's JSON-RPC transport over platform-local IPC.
       - name: Build binaries
-        run: cargo build --locked --release --target ${{ matrix.target }} -p java-lsp-proxy -p gradle-lsp-bridge
+        run: cargo build --locked --release --target ${{ matrix.target }} -p jdtls-proxy -p intellij-proxy -p gradle-lsp-bridge
         shell: bash
 
       - name: Package binaries (Unix)
@@ -62,7 +68,8 @@ jobs:
         run: |
           tar -czf ${{ matrix.proxy_asset }} \
             -C target/${{ matrix.target }}/release \
-            java-lsp-proxy
+            jdtls-proxy
+          tar -czf ${{ matrix.intellij_asset }} -C target/${{ matrix.target }}/release intellij-proxy
           tar -czf ${{ matrix.bridge_asset }} \
             -C target/${{ matrix.target }}/release \
             gradle-lsp-bridge
@@ -71,7 +78,8 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/java-lsp-proxy.exe -DestinationPath ${{ matrix.proxy_asset }}
+          Compress-Archive -Path target/${{ matrix.target }}/release/jdtls-proxy.exe -DestinationPath ${{ matrix.proxy_asset }}
+          Compress-Archive -Path target/${{ matrix.target }}/release/intellij-proxy.exe -DestinationPath ${{ matrix.intellij_asset }}
           Compress-Archive -Path target/${{ matrix.target }}/release/gradle-lsp-bridge.exe -DestinationPath ${{ matrix.bridge_asset }}
 
       - name: Upload artifacts
@@ -80,6 +88,7 @@ jobs:
           name: binaries-${{ matrix.target }}
           path: |
             ${{ matrix.proxy_asset }}
+            ${{ matrix.intellij_asset }}
             ${{ matrix.bridge_asset }}
           retention-days: 1
 
