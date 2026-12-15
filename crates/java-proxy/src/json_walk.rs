@@ -15,38 +15,44 @@ pub fn rewrite_fields(
     rewrite: &mut impl FnMut(&str) -> Option<String>,
 ) -> bool {
     let mut changed = false;
+    visit_field_strings(value, keys, &mut |text| {
+        changed |= replace_string(text, rewrite);
+    });
+    changed
+}
+
+/// Visit selected string fields and the direct string elements of selected arrays.
+pub fn visit_field_strings<'a>(
+    value: &'a mut Value,
+    keys: &[&str],
+    visit: &mut impl FnMut(&'a mut String),
+) {
     match value {
-        Value::Array(values) => {
-            for value in values {
-                changed |= rewrite_fields(value, keys, rewrite);
+        Value::Array(items) => {
+            for item in items {
+                visit_field_strings(item, keys, visit);
             }
         }
-        Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                if keys.contains(&key.as_str()) {
-                    changed |= rewrite_leaf_strings(value, rewrite);
-                }
-                if value.is_object() || value.is_array() {
-                    changed |= rewrite_fields(value, keys, rewrite);
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let selected = keys.contains(&key.as_str());
+                let items = match value {
+                    Value::Array(items) => items.as_mut_slice(),
+                    value => std::slice::from_mut(value),
+                };
+                for item in items {
+                    match item {
+                        Value::String(text) => {
+                            if selected {
+                                visit(text);
+                            }
+                        }
+                        _ => visit_field_strings(item, keys, visit),
+                    }
                 }
             }
         }
         _ => {}
-    }
-    changed
-}
-
-fn rewrite_leaf_strings(
-    value: &mut Value,
-    rewrite: &mut impl FnMut(&str) -> Option<String>,
-) -> bool {
-    match value {
-        Value::String(text) => replace_string(text, rewrite),
-        Value::Array(values) => values.iter_mut().fold(false, |changed, value| match value {
-            Value::String(text) => replace_string(text, rewrite) | changed,
-            _ => changed,
-        }),
-        _ => false,
     }
 }
 

@@ -7,7 +7,7 @@ use zed_extension_api::{
 };
 
 use crate::{
-    config::{get_java_home, lsp_initialization_options, lsp_settings},
+    config::{get_gradle_bridge_path, get_java_home, lsp_initialization_options, lsp_settings},
     downloadable::Downloadable,
     gradle_ls::GradleLs,
     language_server::LanguageServer,
@@ -50,9 +50,10 @@ impl LanguageServer for GradleLsServer {
         let lib_path = current_dir.join(&gradle_ls_path).join("lib");
         let classpath = build_classpath(&lib_path)?;
 
+        let custom_bridge = get_gradle_bridge_path(&configuration, worktree);
         let bridge_path = self
             .bridge
-            .binary_path(&configuration, language_server_id, worktree)
+            .binary_path(custom_bridge, language_server_id)
             .map_err(|err| format!("Failed to get gradle-lsp-bridge binary path: {err}"))?;
 
         let java_executable = get_java_executable(&configuration, worktree, language_server_id)

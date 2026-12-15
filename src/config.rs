@@ -161,42 +161,32 @@ pub fn get_check_updates(configuration: &Option<Value>) -> CheckUpdates {
     CheckUpdates::default()
 }
 
-pub fn get_jdtls_launcher(configuration: &Option<Value>, worktree: &Worktree) -> Option<String> {
-    configured_path(configuration, worktree, "/jdtls_launcher")
+pub fn jdtls_string_setting<'a>(
+    configuration: &'a Option<Value>,
+    key: &str,
+) -> Result<Option<&'a str>, String> {
+    let Some(value) = configuration
+        .as_ref()
+        .and_then(|settings| settings.get(key))
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let value = value
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| format!("JDTLS {key} must be a non-empty string"))?;
+    Ok(Some(value))
 }
 
-pub fn get_jdtls_home(
+pub fn jdtls_path_setting(
     configuration: &Option<Value>,
     worktree: &Worktree,
-) -> Result<Option<std::path::PathBuf>, String> {
-    configuration
-        .as_ref()
-        .and_then(|settings| settings.get("jdtls_home"))
-        .and_then(Value::as_str)
-        .map(|path| expand_home_path(worktree, path.to_owned()).map(std::path::PathBuf::from))
+    key: &str,
+) -> Result<Option<String>, String> {
+    jdtls_string_setting(configuration, key)?
+        .map(|path| expand_home_path(worktree, path.to_owned()))
         .transpose()
-}
-
-/// Returns the max heap size for jdtls (e.g. "2G", "4096m").
-/// Maps to the `-Xmx` JVM argument.
-pub fn get_max_memory(configuration: &Option<Value>) -> Option<String> {
-    configuration
-        .as_ref()
-        .and_then(|c| c.pointer("/max_memory").and_then(|v| v.as_str()))
-        .map(|s| s.to_string())
-}
-
-/// Returns the initial heap size for jdtls (e.g. "512m", "1G").
-/// Maps to the `-Xms` JVM argument. Defaults to "1G".
-pub fn get_min_memory(configuration: &Option<Value>) -> Option<String> {
-    configuration
-        .as_ref()
-        .and_then(|c| c.pointer("/min_memory").and_then(|v| v.as_str()))
-        .map(|s| s.to_string())
-}
-
-pub fn get_lombok_jar(configuration: &Option<Value>, worktree: &Worktree) -> Option<String> {
-    configured_path(configuration, worktree, "/lombok_jar")
 }
 
 pub fn get_java_debug_jar(configuration: &Option<Value>, worktree: &Worktree) -> Option<String> {
@@ -208,8 +198,6 @@ pub fn get_lsp_proxy_path(configuration: &Option<Value>, worktree: &Worktree) ->
 }
 
 /// Path to a local `gradle-lsp-bridge` binary, overriding the downloaded one.
-/// Parallel to [`get_lsp_proxy_path`] for the JDTLS proxy; primarily used to
-/// test a locally-built bridge before a release ships the asset.
 pub fn get_gradle_bridge_path(
     configuration: &Option<Value>,
     worktree: &Worktree,
@@ -239,7 +227,27 @@ mod tests {
 
     use zed_extension_api::Os;
 
-    use super::{configured_jdtls_data_directory, is_absolute_data_directory, require_absolute};
+    use super::{
+        configured_jdtls_data_directory, is_absolute_data_directory, jdtls_string_setting,
+        require_absolute,
+    };
+
+    #[test]
+    fn optional_launch_settings_allow_an_unset_value_and_report_invalid_overrides() {
+        for settings in [json!({}), json!({"jdtls_launcher":null})] {
+            assert_eq!(
+                jdtls_string_setting(&Some(settings), "jdtls_launcher"),
+                Ok(None)
+            );
+        }
+        for value in [json!(false), json!("  ")] {
+            assert!(
+                jdtls_string_setting(&Some(json!({"jdtls_launcher":value})), "jdtls_launcher")
+                    .unwrap_err()
+                    .contains("jdtls_launcher")
+            );
+        }
+    }
 
     #[test]
     fn configured_data_directory_distinguishes_absent_configuration() {

@@ -11,7 +11,7 @@ use zed_extension_api::{
 };
 
 use crate::{
-    config::{lsp_settings, require_absolute},
+    config::{get_lsp_proxy_path, lsp_settings, require_absolute},
     downloadable::Downloadable,
     intellij::{Intellij, launcher_path},
     intellij_config,
@@ -117,9 +117,10 @@ impl LanguageServer for IntellijServer {
 
         // The proxy owns the server's stdio: it rewrites `jar:` library URIs
         // into openable files (`<workdir> <launcher> [launcher args...]`).
+        let custom_proxy = get_lsp_proxy_path(&configuration, worktree);
         let proxy_path = self
             .proxy
-            .binary_path(&configuration, language_server_id, worktree)
+            .binary_path(custom_proxy, language_server_id)
             .map_err(|err| format!("Failed to get proxy binary path: {err}"))?;
 
         let mut args = vec![

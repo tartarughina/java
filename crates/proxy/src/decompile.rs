@@ -1,4 +1,4 @@
-use java_proxy::json_walk::{rewrite_fields, URI_KEYS};
+use java_proxy::json_walk::{rewrite_fields, visit_field_strings, URI_KEYS};
 use java_proxy::lsp_error;
 use proxy_common::{
     contract::{sha1_hex, DECOMPILED_DIR},
@@ -831,16 +831,15 @@ fn write_cached_source(directory: &Path, uri: &str, content: &[u8]) -> Option<St
 }
 
 /// The distinct `jdt://` URIs in location fields (`uri`, `targetUri`).
-fn collect_jdt_location_uris(
-    value: &mut Value,
+fn collect_jdt_location_uris<'a>(
+    value: &'a mut Value,
     uris: &mut Vec<String>,
-    seen: &mut HashSet<String>,
+    seen: &mut HashSet<&'a str>,
 ) {
-    rewrite_fields(value, URI_KEYS, &mut |uri| {
-        if uri.starts_with("jdt://") && seen.insert(uri.to_string()) {
-            uris.push(uri.to_string());
+    visit_field_strings(value, URI_KEYS, &mut |uri| {
+        if uri.starts_with("jdt://") && seen.insert(uri.as_str()) {
+            uris.push(uri.to_owned());
         }
-        None
     });
 }
 
@@ -871,16 +870,16 @@ fn is_jdt_uri_terminator(character: char) -> bool {
         )
 }
 
-fn collect_jdt_uris(value: &Value, uris: &mut Vec<String>, seen: &mut HashSet<String>) {
+fn collect_jdt_uris<'a>(value: &'a Value, uris: &mut Vec<String>, seen: &mut HashSet<&'a str>) {
     match value {
         Value::String(string) => {
             let mut rest = string.as_str();
             while let Some(position) = rest.find("jdt://") {
                 let tail = &rest[position..];
                 let end = jdt_uri_end(tail);
-                let uri = tail[..end].to_string();
-                if seen.insert(uri.clone()) {
-                    uris.push(uri);
+                let uri = &tail[..end];
+                if seen.insert(uri) {
+                    uris.push(uri.to_owned());
                 }
                 rest = &tail[end..];
             }
@@ -1105,12 +1104,16 @@ mod tests {
     #[test]
     fn deduplicates_location_uris_before_resolution() {
         let uri = "jdt://contents/java.base/java.lang/String.class";
-        let mut result = json!([{ "uri": uri }, { "targetUri": uri }]);
+        let nested_uri = "jdt://contents/java.base/java.lang/Object.class";
+        let mut result = json!([
+            { "uri": [uri, { "targetUri": nested_uri }] },
+            { "targetUri": uri },
+        ]);
         let mut uris = Vec::new();
 
         collect_jdt_location_uris(&mut result, &mut uris, &mut HashSet::new());
 
-        assert_eq!(uris, vec![uri]);
+        assert_eq!(uris, vec![uri, nested_uri]);
     }
 
     #[test]

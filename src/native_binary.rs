@@ -1,13 +1,10 @@
 use std::{fs, path::PathBuf};
 
-use zed_extension_api::{self as zed, LanguageServerId, Worktree, serde_json::Value};
+use zed_extension_api::{self as zed, LanguageServerId};
 
-use crate::{
-    config::{get_gradle_bridge_path, get_lsp_proxy_path},
-    util::{
-        NATIVE_BIN_DIR, extension_release_version, find_native_binary, platform_asset_name,
-        platform_exec_name, remove_all_directories_except, with_download_status,
-    },
+use crate::util::{
+    NATIVE_BIN_DIR, extension_release_version, find_native_binary, platform_asset_name,
+    platform_exec_name, remove_all_directories_except, with_download_status,
 };
 
 const GITHUB_REPO: &str = "zed-extensions/java";
@@ -17,34 +14,29 @@ const GITHUB_REPO: &str = "zed-extensions/java";
 /// local copy matching the release, else the release asset is downloaded.
 pub struct NativeBinary {
     name: &'static str,
-    configured_path: fn(&Option<Value>, &Worktree) -> Option<String>,
 }
 
 impl NativeBinary {
     pub const INTELLIJ_PROXY: Self = Self {
         name: "intellij-proxy",
-        configured_path: get_lsp_proxy_path,
     };
 
     pub const JDTLS_PROXY: Self = Self {
         name: "jdtls-proxy",
-        configured_path: get_lsp_proxy_path,
     };
 
     /// The bridge between Zed and the Gradle Language Server, which drives
     /// the real `gradle-server.jar` over JSON-RPC.
     pub const GRADLE_BRIDGE: Self = Self {
         name: "gradle-lsp-bridge",
-        configured_path: get_gradle_bridge_path,
     };
 
     pub fn binary_path(
         &self,
-        configuration: &Option<Value>,
+        configured_path: Option<String>,
         language_server_id: &LanguageServerId,
-        worktree: &Worktree,
     ) -> zed::Result<String> {
-        if let Some(path) = (self.configured_path)(configuration, worktree) {
+        if let Some(path) = configured_path {
             return Ok(path);
         }
         let exec = platform_exec_name(self.name);
