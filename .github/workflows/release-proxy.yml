@@ -17,34 +17,26 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
-            proxy_asset: jdtls-proxy-darwin-aarch64.tar.gz
-            intellij_asset: intellij-proxy-darwin-aarch64.tar.gz
-            bridge_asset: gradle-lsp-bridge-darwin-aarch64.tar.gz
+            platform: darwin-aarch64
           - target: x86_64-apple-darwin
             runner: macos-15-intel
-            proxy_asset: jdtls-proxy-darwin-x86_64.tar.gz
-            intellij_asset: intellij-proxy-darwin-x86_64.tar.gz
-            bridge_asset: gradle-lsp-bridge-darwin-x86_64.tar.gz
+            platform: darwin-x86_64
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-22.04
-            proxy_asset: jdtls-proxy-linux-x86_64.tar.gz
-            intellij_asset: intellij-proxy-linux-x86_64.tar.gz
-            bridge_asset: gradle-lsp-bridge-linux-x86_64.tar.gz
+            platform: linux-x86_64
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-22.04-arm
-            proxy_asset: jdtls-proxy-linux-aarch64.tar.gz
-            intellij_asset: intellij-proxy-linux-aarch64.tar.gz
-            bridge_asset: gradle-lsp-bridge-linux-aarch64.tar.gz
+            platform: linux-aarch64
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
-            proxy_asset: jdtls-proxy-windows-x86_64.zip
-            intellij_asset: intellij-proxy-windows-x86_64.zip
-            bridge_asset: gradle-lsp-bridge-windows-x86_64.zip
+            platform: windows-x86_64
           - target: aarch64-pc-windows-msvc
             runner: windows-11-arm
-            proxy_asset: jdtls-proxy-windows-aarch64.zip
-            intellij_asset: intellij-proxy-windows-aarch64.zip
-            bridge_asset: gradle-lsp-bridge-windows-aarch64.zip
+            platform: windows-aarch64
+
+    env:
+      RELEASE_DIR: target/${{ matrix.target }}/release
+      PLATFORM: ${{ matrix.platform }}
 
     steps:
       - name: Checkout
@@ -55,41 +47,61 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # Build the native binaries from the workspace root. Selecting their
-      # packages explicitly keeps the WASM extension crate (`zed_java`, a
-      # cdylib) out of the native target build. The Gradle bridge implements
-      # vscode-gradle 3.18's JSON-RPC transport over platform-local IPC.
-      - name: Build binaries
-        run: cargo build --locked --release --target ${{ matrix.target }} -p jdtls-proxy -p intellij-proxy -p gradle-lsp-bridge
-        shell: bash
+      - name: Build Gradle bridge
+        run: cargo build --locked --release --target ${{ matrix.target }} -p gradle-lsp-bridge
+
+      - name: Build proxies with diagnostic symbols
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: cargo build --locked --release --target ${{ matrix.target }} -p jdtls-proxy -p intellij-proxy
 
       - name: Package binaries (Unix)
         if: runner.os != 'Windows'
+        shell: bash
         run: |
-          tar -czf ${{ matrix.proxy_asset }} \
-            -C target/${{ matrix.target }}/release \
-            jdtls-proxy
-          tar -czf ${{ matrix.intellij_asset }} -C target/${{ matrix.target }}/release intellij-proxy
-          tar -czf ${{ matrix.bridge_asset }} \
-            -C target/${{ matrix.target }}/release \
-            gradle-lsp-bridge
+          mkdir assets symbols
+          for proxy in jdtls-proxy intellij-proxy; do
+            bin="$RELEASE_DIR/$proxy"
+            if [[ "$RUNNER_OS" == "macOS" ]]; then
+              dsymutil "$bin" -o "symbols/$proxy.dSYM"
+              strip -u -r "$bin"
+              codesign --force --sign - "$bin"
+            else
+              objcopy --only-keep-debug "$bin" "symbols/$proxy.debug"
+              strip --strip-all "$bin"
+              objcopy --add-gnu-debuglink="symbols/$proxy.debug" "$bin"
+            fi
+          done
+          for binary in jdtls-proxy intellij-proxy gradle-lsp-bridge; do
+            tar -czf "assets/$binary-$PLATFORM.tar.gz" -C "$RELEASE_DIR" "$binary"
+          done
 
       - name: Package binaries (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/${{ matrix.target }}/release/jdtls-proxy.exe -DestinationPath ${{ matrix.proxy_asset }}
-          Compress-Archive -Path target/${{ matrix.target }}/release/intellij-proxy.exe -DestinationPath ${{ matrix.intellij_asset }}
-          Compress-Archive -Path target/${{ matrix.target }}/release/gradle-lsp-bridge.exe -DestinationPath ${{ matrix.bridge_asset }}
+          New-Item -ItemType Directory -Path assets, symbols
+          foreach ($proxy in 'jdtls_proxy', 'intellij_proxy') {
+            Copy-Item "$env:RELEASE_DIR/$proxy.pdb" symbols
+          }
+          foreach ($binary in 'jdtls-proxy', 'intellij-proxy', 'gradle-lsp-bridge') {
+            Compress-Archive "$env:RELEASE_DIR/$binary.exe" "assets/$binary-$env:PLATFORM.zip"
+          }
 
-      - name: Upload artifacts
+      - name: Retain matching proxy symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ matrix.target }}
+          path: symbols/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload release archives
         uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.target }}
-          path: |
-            ${{ matrix.proxy_asset }}
-            ${{ matrix.intellij_asset }}
-            ${{ matrix.bridge_asset }}
+          path: assets/
+          if-no-files-found: error
           retention-days: 1
 
   release:
@@ -97,10 +109,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - name: Download all artifacts
+      - name: Download release archives
         uses: actions/download-artifact@v8
         with:
           path: artifacts
+          pattern: binaries-*
           merge-multiple: true
 
       - name: Upload release assets

@@ -21,7 +21,6 @@ use crate::{
 };
 
 // Errors
-const EXPAND_ERROR: &str = "Failed to expand ~";
 const CURR_DIR_ERROR: &str = "Could not get current dir";
 const DIR_ENTRY_LOAD_ERROR: &str = "Failed to load directory entry";
 const DIR_ENTRY_RM_ERROR: &str = "Failed to remove directory entry";
@@ -148,25 +147,28 @@ fn replace_update_check_record(update_check_path: &Path, contents: &[u8]) -> zed
     })
 }
 
-/// Expand ~ on Unix-like systems
-///
-/// # Arguments
-///
-/// * [`worktree`] Zed extension worktree with access to ENV
-/// * [`path`] path to expand
-///
-/// # Returns
-///
-/// On Unix-like systems ~ is replaced with the value stored in HOME
-///
-/// On Windows systems [`path`] is returned untouched
+/// Expand a leading Unix home-directory component using the worktree's shell environment.
 pub fn expand_home_path(worktree: &Worktree, path: String) -> zed::Result<String> {
-    match zed::current_platform() {
-        (Os::Windows, _) => Ok(path),
-        (_, _) => shell_env_var(&worktree.shell_env(), "HOME")
-            .map(|home| path.replace("~", home))
-            .ok_or_else(|| EXPAND_ERROR.to_string()),
+    expand_home(path, zed::current_platform().0, || {
+        shell_env_var(&worktree.shell_env(), "HOME").map(str::to_owned)
+    })
+}
+
+pub(crate) fn expand_home(
+    path: String,
+    os: Os,
+    home: impl FnOnce() -> Option<String>,
+) -> zed::Result<String> {
+    if os == Os::Windows || (path != "~" && !path.starts_with("~/")) {
+        return Ok(path);
     }
+    let home = home()
+        .filter(|home| !home.is_empty())
+        .ok_or_else(|| format!("Cannot expand {path}: HOME is unset or empty"))?;
+    if path == "~" {
+        return Ok(home);
+    }
+    Ok(format!("{}{}", home.trim_end_matches('/'), &path[1..]))
 }
 
 /// The value of `key` in a worktree's shell environment.
@@ -765,6 +767,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn only_a_leading_unix_home_component_reads_home() {
+        for (os, path) in [
+            (Os::Linux, "/srv/a~b/server"),
+            (Os::Mac, "dir/~/file"),
+            (Os::Linux, "~other/server"),
+            (Os::Windows, "~/server"),
+            (Os::Windows, r"C:\Users\a~b"),
+        ] {
+            assert_eq!(
+                expand_home(path.into(), os, || panic!("unexpected HOME lookup")).unwrap(),
+                path
+            );
+        }
+        assert_eq!(
+            expand_home("~/a~b".into(), Os::Mac, || Some("/home/me/".into())).unwrap(),
+            "/home/me/a~b"
+        );
+        assert_eq!(
+            expand_home("~".into(), Os::Linux, || Some("/".into())).unwrap(),
+            "/"
+        );
+        assert!(expand_home("~/server".into(), Os::Linux, || None).is_err());
+    }
 
     #[derive(Deserialize, Serialize)]
     struct ArgsWrapper {
